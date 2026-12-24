@@ -1,0 +1,114 @@
+name: Update Go version
+
+on:
+  schedule:
+    - cron: "0 7 * * 1"
+      timezone: "America/Chicago"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-go
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: local
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          check-latest: true
+          cache: false
+
+      - name: Update both Go modules
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest=$(go env GOVERSION)
+          latest="${latest#go}"
+
+          if [[ ! "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Unexpected stable Go version: $latest"
+            exit 1
+          fi
+
+          target="${latest%.*}.0"
+          changed=false
+
+          for module in phantom_decryptor phantom_extractor; do
+            current=$(awk '$1 == "go" {print $2; exit}' "$module/go.mod")
+            if [[ ! "$current" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+              echo "Unexpected Go directive in $module: $current"
+              exit 1
+            fi
+
+            echo "$module: current=$current latest=$latest target=$target"
+
+            if [[ "$(printf '%s\n' "$target" "$current" | sort -V | tail -n1)" == "$current" ]]; then
+              continue
+            fi
+
+            (
+              cd "$module"
+              go mod edit -go="$target"
+              go mod tidy
+            )
+            changed=true
+          done
+
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+
+      - name: Validate both modules
+        if: steps.version.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for module in phantom_decryptor phantom_extractor; do
+            echo "::group::Validating $module"
+            (
+              cd "$module"
+              go mod download
+              go mod verify
+              go mod tidy -diff
+              go build ./...
+              go test -race ./...
+              go vet ./...
+              go install golang.org/x/vuln/cmd/govulncheck@latest
+              "$(go env GOPATH)/bin/govulncheck" ./...
+            )
+            echo "::endgroup::"
+          done
+
+      - name: Create pull request
+        if: steps.version.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: automated/go-version
+          delete-branch: true
+          commit-message: "chore(go): update Go modules to ${{ steps.version.outputs.target }}"
+          title: "chore(go): update Go modules to ${{ steps.version.outputs.target }}"
+          body: |
+            Update the minimum Go version to the latest stable Go release series
+            for phantom_decryptor and phantom_extractor (as needed).
+
+            Both modules were validated with build, tests, dependency
+            verification, static analysis and vulnerability checks.
+          add-paths: |
+            phantom_decryptor/go.mod
+            phantom_decryptor/go.sum
+            phantom_extractor/go.mod
+            phantom_extractor/go.sum
