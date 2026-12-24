@@ -61,7 +61,7 @@ func clearScreen() {
 
 // version func
 func versionFunc() {
-	fmt.Fprintln(os.Stderr, "Cyclone's Phantom Vault Extractor v1.0.0; 2025-10-22\nhttps://github.com/cyclone-github/phantom_pwn\n")
+	fmt.Fprint(os.Stderr, "Cyclone's Phantom Vault Extractor v1.0.0; 2025-10-22\nhttps://github.com/cyclone-github/phantom_pwn\n\n")
 }
 
 // help func
