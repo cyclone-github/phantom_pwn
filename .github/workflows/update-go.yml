@@ -92,6 +92,22 @@ jobs:
             echo "::endgroup::"
           done
 
+      - name: Determine module files
+        if: steps.version.outputs.changed == 'true'
+        id: module-files
+        shell: bash
+        run: |
+          {
+            echo 'paths<<EOF'
+            for module in phantom_decryptor phantom_extractor; do
+              echo "$module/go.mod"
+              if [[ -f "$module/go.sum" ]] || git ls-files --error-unmatch "$module/go.sum" >/dev/null 2>&1; then
+                echo "$module/go.sum"
+              fi
+            done
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
       - name: Create pull request
         if: steps.version.outputs.changed == 'true'
         uses: peter-evans/create-pull-request@v8
@@ -107,8 +123,4 @@ jobs:
 
             Both modules were validated with build, tests, dependency
             verification, static analysis and vulnerability checks.
-          add-paths: |
-            phantom_decryptor/go.mod
-            phantom_decryptor/go.sum
-            phantom_extractor/go.mod
-            phantom_extractor/go.sum
+          add-paths: ${{ steps.module-files.outputs.paths }}
